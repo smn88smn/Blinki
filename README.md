@@ -1,24 +1,16 @@
-# HTML Viewer Android — نسخه 2.0
+# HTML Viewer Cyberpunk 2.1
 
-نسخه دوم با Android WebView مبتنی بر Chromium و AndroidX WebKit ساخته شده است.
+Android app based on Chromium WebView.
 
-## امکانات
-- واردکردن کل پوشه پروژه از طریق انتخاب‌گر پوشه اندروید (SAF)
-- واردکردن پروژه ZIP و استخراج ساختار پوشه‌ها
-- انتخاب فایل شروع HTML از میان فایل‌های پروژه
-- سرو فایل‌ها از مبدأ امن محلی `https://appassets.androidplatform.net/` با `WebViewAssetLoader` تا مسیرهای نسبی CSS/JS/تصویر/فونت کار کنند
-- فعال بودن JavaScript، DOM Storage، WebGL از مسیر WebView و شتاب سخت‌افزاری
-- نمایش گزارش آخرین خطای کنسول JavaScript
-- فهرست پروژه‌های اخیر و پاک‌کردن کش
-- محدودیت ایمنی واردکردن: حداکثر ۳۰۰۰ فایل و ۳۰۰ مگابایت
-- GitHub Actions برای ساخت APK در شاخه `html-viewer`
+## Features
+- Dark cyberpunk glass-inspired native shell and launcher icon.
+- Hamburger menu: New Project, Recent Projects, Home.
+- New Project: import a folder, ZIP archive, or standalone HTML file.
+- Bottom initial HTML selector is visible only on the welcome screen and hidden while a project is open.
+- Project files are copied into app-private storage and served with AndroidX WebViewAssetLoader.
+- JavaScript, DOM storage, WebGL-capable WebView settings, and JavaScript console error capture.
 
-## ساخت با GitHub Actions
-در مخزن، شاخه `html-viewer` را انتخاب کن و از تب Actions اجرای `Build Android APK` را باز کن. پس از موفقیت، Artifact با نام `HTML-Viewer-v2-debug` در همان اجرای Workflow قرار می‌گیرد.
+## Build
+GitHub Actions workflow builds `:app:assembleDebug` using JDK 17 and Gradle 8.9.
 
-## نکات و محدودیت‌ها
-- WebView سیستم اندروید مبتنی بر Chromium است و از نسخه WebView نصب‌شده/به‌روزشده روی گوشی استفاده می‌کند؛ این اپ مرورگر Chrome را داخل خود بسته‌بندی نمی‌کند.
-- سازگاری WebGL به نسخه Android System WebView، درایور گرافیک و سخت‌افزار گوشی وابسته است.
-- ZIP باید شامل فایل‌های پروژه باشد. بعد از استخراج، فایل HTML اصلی (مثلاً index.html) را انتخاب کن.
-- برای پروژه‌هایی که از CDN اینترنتی استفاده می‌کنند، اینترنت لازم است. اگر اسکریپت‌ها از منابع HTTP ناامن باشند، به‌دلیل مسدودبودن محتوای mixed-content بارگذاری نمی‌شوند.
-- انتخاب «فایل HTML» فقط همان فایل را کپی می‌کند؛ برای حفظ فایل‌های وابسته، «واردکردن پوشه پروژه» یا ZIP را استفاده کن.
+Note: WebGL availability depends on the Android System WebView version, GPU drivers, and device capabilities. Remote CDN dependencies still require a network connection unless bundled in the project.
