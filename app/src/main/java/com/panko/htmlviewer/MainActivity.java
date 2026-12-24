@@ -11,218 +11,197 @@ import android.graphics.Typeface;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
+import android.text.TextUtils;
+import androidx.documentfile.provider.DocumentFile;
+import androidx.webkit.WebViewAssetLoader;
 import java.io.*;
 import java.util.*;
+import java.util.zip.*;
 
 public class MainActivity extends Activity {
-    private static final int PICK_HTML = 41;
+    private static final int PICK_HTML = 41, PICK_ZIP = 42, PICK_FOLDER = 43;
+    private static final int MAX_FILES = 3000;
+    private static final long MAX_IMPORT_BYTES = 300L * 1024L * 1024L;
     private WebView web;
     private LinearLayout root, toolbar;
-    private TextView title;
+    private TextView title, status;
     private SharedPreferences prefs;
-    private final ArrayList<String> uris = new ArrayList<>();
+    private WebViewAssetLoader assetLoader;
+    private final ArrayList<String> paths = new ArrayList<>();
     private final ArrayList<String> names = new ArrayList<>();
-    private String currentUri = "";
+    private String currentPath = "";
+    private String lastConsole = "هنوز خطای JavaScript ثبت نشده است.";
+    private int copiedFiles = 0;
+    private long copiedBytes = 0;
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().setStatusBarColor(Color.rgb(13,15,20));
         getWindow().setNavigationBarColor(Color.rgb(13,15,20));
-        getWindow().getDecorView().setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        prefs = getSharedPreferences("html_viewer", MODE_PRIVATE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        prefs = getSharedPreferences("html_viewer_v2", MODE_PRIVATE);
+        File projects = new File(getFilesDir(), "projects");
+        if (!projects.exists()) projects.mkdirs();
+        assetLoader = new WebViewAssetLoader.Builder()
+            .addPathHandler("/projects/", new WebViewAssetLoader.InternalStoragePathHandler(this, new File(getFilesDir(), "projects")))
+            .build();
         loadSaved();
         buildUi();
         handleIncoming(getIntent());
+        if (currentPath.isEmpty()) showWelcome();
     }
 
     @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleIncoming(intent);
+        super.onNewIntent(intent); setIntent(intent); handleIncoming(intent);
     }
 
     private void buildUi() {
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(13,15,20));
-        setContentView(root);
-
-        toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(10), dp(28), dp(10), dp(8));
-        toolbar.setBackgroundColor(Color.rgb(19,22,29));
+        root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(13,15,20)); setContentView(root);
+        toolbar = new LinearLayout(this); toolbar.setGravity(Gravity.CENTER_VERTICAL); toolbar.setPadding(dp(10), dp(28), dp(10), dp(8)); toolbar.setBackgroundColor(Color.rgb(19,22,29));
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(76)));
-
-        TextView more = button("⋮", 30);
-        toolbar.addView(more, new LinearLayout.LayoutParams(dp(48), -1));
-        more.setOnClickListener(v -> showSettings());
-
-        title = new TextView(this);
-        title.setText("HTML Viewer");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
+        TextView more = button("⋮", 30); toolbar.addView(more, new LinearLayout.LayoutParams(dp(48), -1)); more.setOnClickListener(v -> showSettings());
+        title = new TextView(this); title.setText("HTML Viewer 2"); title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(null, Typeface.BOLD); title.setGravity(Gravity.CENTER);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView menu = button("☰", 27); toolbar.addView(menu, new LinearLayout.LayoutParams(dp(48), -1)); menu.setOnClickListener(v -> showFiles());
 
-        TextView menu = button("☰", 27);
-        toolbar.addView(menu, new LinearLayout.LayoutParams(dp(48), -1));
-        menu.setOnClickListener(v -> showFiles());
-
-        web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(13,15,20));
+        web = new WebView(this); web.setBackgroundColor(Color.rgb(8,10,14));
         WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
-        s.setSupportZoom(true);
-        s.setBuiltInZoomControls(true);
-        s.setDisplayZoomControls(false);
-        web.setWebViewClient(new WebViewClient());
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        TextView open = new TextView(this);
-        open.setText("＋  باز کردن فایل HTML");
-        open.setTextColor(Color.WHITE);
-        open.setTextSize(15);
-        open.setGravity(Gravity.CENTER);
-        open.setBackgroundColor(Color.rgb(35,91,180));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(52));
-        p.setMargins(dp(12), dp(8), dp(12), dp(12));
-        root.addView(open, p);
-        open.setOnClickListener(v -> pickHtml());
-    }
-
-    private TextView button(String text, int size) {
-        TextView t = new TextView(this);
-        t.setText(text); t.setTextSize(size); t.setTextColor(Color.WHITE);
-        t.setGravity(Gravity.CENTER); return t;
-    }
-
-    private void pickHtml() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("text/html");
-        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/html","application/xhtml+xml","application/octet-stream"});
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, PICK_HTML);
-    }
-
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_HTML && resultCode == RESULT_OK && data != null) {
-            Uri u = data.getData();
-            try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
-            openUri(u.toString(), displayName(u));
-        }
-    }
-
-    private void handleIncoming(Intent intent) {
-        if (intent == null) return;
-        Uri u = intent.getData();
-        if (u == null && Intent.ACTION_SEND.equals(intent.getAction())) {
-            Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (stream instanceof Uri) u = (Uri) stream;
-        }
-        if (u != null) {
-            final Uri file = u;
-            openUri(file.toString(), displayName(file));
-        }
-    }
-
-    private String displayName(Uri u) {
-        String result = u.getLastPathSegment() == null ? "HTML file" : u.getLastPathSegment();
-        Cursor c = null;
-        try {
-            c = getContentResolver().query(u, null, null, null, null);
-            if (c != null && c.moveToFirst()) {
-                int ix = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (ix >= 0) result = c.getString(ix);
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setSupportZoom(true); s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false); s.setSupportMultipleWindows(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setLoadsImagesAutomatically(true); s.setBlockNetworkImage(false); s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                WebResourceResponse local = assetLoader.shouldInterceptRequest(request.getUrl());
+                return local != null ? local : super.shouldInterceptRequest(view, request);
             }
-        } catch (Exception ignored) {} finally { if (c != null) c.close(); }
-        return result;
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String u = request.getUrl().toString();
+                return !(u.startsWith("https://appassets.androidplatform.net/") || u.startsWith("https://") || u.startsWith("http://"));
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) status.setText("خطا در بارگذاری صفحه: " + error.getDescription());
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage m) {
+                lastConsole = m.message() + "\n" + m.sourceId() + ":" + m.lineNumber() + "\nنوع: " + m.messageLevel();
+                return true;
+            }
+            @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(message).setPositiveButton("باشه", (d,w)->result.confirm()).setOnCancelListener(d->result.cancel()).show(); return true;
+            }
+        });
+        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        status = new TextView(this); status.setText("آماده اجرا"); status.setTextColor(Color.LTGRAY); status.setTextSize(11); status.setPadding(dp(12), dp(4), dp(12), dp(4));
+        root.addView(status, new LinearLayout.LayoutParams(-1, dp(24)));
+        LinearLayout actions = new LinearLayout(this); actions.setPadding(dp(10), dp(6), dp(10), dp(10)); actions.setOrientation(LinearLayout.VERTICAL); actions.setBackgroundColor(Color.rgb(19,22,29));
+        TextView folder = actionButton("📁  واردکردن پوشه پروژه"); actions.addView(folder, new LinearLayout.LayoutParams(-1, dp(46))); folder.setOnClickListener(v -> pickFolder());
+        LinearLayout row = new LinearLayout(this); actions.addView(row, new LinearLayout.LayoutParams(-1, dp(44)));
+        TextView zip = actionButton("ZIP پروژه"); TextView html = actionButton("فایل HTML");
+        row.addView(zip, new LinearLayout.LayoutParams(0, -1, 1)); row.addView(html, new LinearLayout.LayoutParams(0, -1, 1));
+        zip.setOnClickListener(v -> pickZip()); html.setOnClickListener(v -> pickHtml()); root.addView(actions);
     }
 
-    private void openUri(String raw, String name) {
+    private TextView button(String t, int z) { TextView v=new TextView(this); v.setText(t); v.setTextSize(z); v.setTextColor(Color.WHITE); v.setGravity(Gravity.CENTER); return v; }
+    private TextView actionButton(String t) { TextView v=button(t,14); v.setBackgroundColor(Color.rgb(39,70,130)); v.setPadding(dp(8),0,dp(8),0); return v; }
+
+    private void pickHtml() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("text/html"); i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"text/html","application/xhtml+xml","application/octet-stream"}); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); startActivityForResult(i,PICK_HTML); }
+    private void pickZip() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/zip"); i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"}); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); startActivityForResult(i,PICK_ZIP); }
+    private void pickFolder() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); startActivityForResult(i,PICK_FOLDER); }
+
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data); if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri u=data.getData();
+        try { if(requestCode==PICK_FOLDER) getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(Exception ignored){}
+        if(requestCode==PICK_HTML) importSingleHtml(u);
+        else if(requestCode==PICK_ZIP) importZip(u);
+        else if(requestCode==PICK_FOLDER) importFolder(u);
+    }
+
+    private void importSingleHtml(Uri u) {
         try {
-            Uri uri = Uri.parse(raw);
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) throw new IOException("Cannot read file");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            String html = out.toString("UTF-8");
-            currentUri = raw;
-            title.setText(name);
-            remember(raw, name);
-            // The selected document URI is used as the base URL for relative references when supported by its provider.
-            web.loadDataWithBaseURL(raw, html, "text/html", "UTF-8", null);
-        } catch (Exception e) {
-            new AlertDialog.Builder(this).setTitle("خطا در باز کردن فایل")
-                .setMessage("فایل قابل خواندن نیست یا دسترسی آن داده نشده است.\n" + e.getMessage())
-                .setPositiveButton("باشه", null).show();
+            String name=displayName(u); File dir=newProject("single"); File out=new File(dir,safeName(name));
+            copyStream(getContentResolver().openInputStream(u),new FileOutputStream(out));
+            openImported(out,name);
+            status.setText("فایل HTML وارد شد؛ فایل‌های جانبی جداگانه باید همراه پروژه باشند.");
+        } catch(Exception e){ showError("واردکردن HTML",e); }
+    }
+
+    private void importZip(Uri u) {
+        try {
+            File dir=newProject("zip"); copiedFiles=0; copiedBytes=0;
+            InputStream raw=getContentResolver().openInputStream(u); if(raw==null)throw new IOException("فایل ZIP خوانده نشد");
+            ZipInputStream zin=new ZipInputStream(new BufferedInputStream(raw)); ZipEntry entry;
+            while((entry=zin.getNextEntry())!=null) {
+                String n=entry.getName().replace('\\','/');
+                if(n.startsWith("/")||n.contains("../")||n.equals("..")||n.contains("/..")) throw new IOException("مسیر نامعتبر داخل ZIP: "+n);
+                File target=new File(dir,n); String base=dir.getCanonicalPath()+File.separator;
+                if(!target.getCanonicalPath().startsWith(base)) throw new IOException("مسیر ZIP خارج از پوشه پروژه است.");
+                if(entry.isDirectory()) target.mkdirs(); else {
+                    File parent=target.getParentFile(); if(parent!=null)parent.mkdirs();
+                    FileOutputStream out=new FileOutputStream(target); byte[] b=new byte[8192]; int len;
+                    while((len=zin.read(b))!=-1){copiedBytes+=len; if(copiedBytes>MAX_IMPORT_BYTES)throw new IOException("حجم استخراج از ۳۰۰ مگابایت بیشتر شد.");out.write(b,0,len);}
+                    out.close(); copiedFiles++; if(copiedFiles>MAX_FILES)throw new IOException("تعداد فایل‌های ZIP بیش از حد مجاز است.");
+                }
+                zin.closeEntry();
+            }
+            zin.close(); chooseHtmlFiles(dir,"فایل ZIP وارد شد");
+        } catch(Exception e){ showError("استخراج ZIP",e); }
+    }
+
+    private void importFolder(Uri treeUri) {
+        try {
+            DocumentFile tree=DocumentFile.fromTreeUri(this,treeUri); if(tree==null||!tree.isDirectory())throw new IOException("پوشه قابل دسترسی نیست.");
+            File dir=newProject("folder"); copiedFiles=0;copiedBytes=0; copyDocumentTree(tree,dir);
+            chooseHtmlFiles(dir,"پوشه پروژه وارد شد");
+        } catch(Exception e){showError("واردکردن پوشه",e);}
+    }
+
+    private void copyDocumentTree(DocumentFile source,File dest)throws IOException {
+        if(!dest.exists()&&!dest.mkdirs())throw new IOException("ساخت پوشه ناموفق بود.");
+        for(DocumentFile child:source.listFiles()) {
+            String n=safeName(child.getName()==null?"file":child.getName()); File target=new File(dest,n);
+            if(child.isDirectory()) copyDocumentTree(child,target);
+            else if(child.isFile()) {
+                if(++copiedFiles>MAX_FILES)throw new IOException("تعداد فایل‌ها بیش از ۳۰۰۰ است.");
+                InputStream in=getContentResolver().openInputStream(child.getUri()); if(in==null)continue;
+                FileOutputStream out=new FileOutputStream(target); byte[] b=new byte[8192];int len;
+                while((len=in.read(b))!=-1){copiedBytes+=len;if(copiedBytes>MAX_IMPORT_BYTES)throw new IOException("حجم پوشه از ۳۰۰ مگابایت بیشتر شد.");out.write(b,0,len);} in.close();out.close();
+            }
         }
     }
 
-    private void remember(String uri, String name) {
-        uris.remove(uri); names.remove(name);
-        uris.add(0, uri); names.add(0, name);
-        while (uris.size() > 40) { uris.remove(uris.size()-1); names.remove(names.size()-1); }
-        saveSaved();
+    private void chooseHtmlFiles(File dir,String message) throws IOException {
+        ArrayList<File> htmls=new ArrayList<>(); collectHtml(dir,htmls);
+        if(htmls.isEmpty())throw new IOException("هیچ فایل HTML یا HTM داخل پروژه پیدا نشد.");
+        Collections.sort(htmls,(a,b)->a.getPath().compareToIgnoreCase(b.getPath()));
+        final ArrayList<File> choices=htmls; String[] labels=new String[choices.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=relative(dir,choices.get(i));
+        new AlertDialog.Builder(this).setTitle(message+"؛ فایل شروع را انتخاب کن").setItems(labels,(d,w)->{openImported(choices.get(w),choices.get(w).getName());status.setText("پروژه آماده اجرا • "+copiedFiles+" فایل");}).setNegativeButton("لغو",null).show();
     }
-    private void loadSaved() {
-        String raw = prefs.getString("items", "");
-        if (!raw.isEmpty()) for (String line : raw.split("\\n")) {
-            int k = line.indexOf('|');
-            if (k > 0) { uris.add(line.substring(0,k)); names.add(line.substring(k+1)); }
-        }
-    }
-    private void saveSaved() {
-        StringBuilder b = new StringBuilder();
-        for (int i=0;i<uris.size();i++) b.append(uris.get(i)).append("|").append(names.get(i).replace("\n"," ")).append("\n");
-        prefs.edit().putString("items", b.toString()).apply();
-    }
+    private void collectHtml(File d,ArrayList<File> out){ File[] fs=d.listFiles();if(fs==null)return;for(File f:fs){if(f.isDirectory())collectHtml(f,out);else if(f.getName().toLowerCase(Locale.ROOT).endsWith(".html")||f.getName().toLowerCase(Locale.ROOT).endsWith(".htm"))out.add(f);} }
 
-    private void showFiles() {
-        if (uris.isEmpty()) {
-            new AlertDialog.Builder(this).setTitle("فایل‌های من").setMessage("هنوز فایلی اضافه نشده است.")
-                .setPositiveButton("باز کردن فایل", (d,w)->pickHtml()).setNegativeButton("بستن",null).show();
-            return;
-        }
-        String[] items = names.toArray(new String[0]);
-        new AlertDialog.Builder(this).setTitle("فایل‌های ذخیره‌شده")
-            .setItems(items, (d, which) -> openUri(uris.get(which), names.get(which)))
-            .setPositiveButton("＋ افزودن فایل", (d,w)->pickHtml()).setNegativeButton("بستن",null).show();
-    }
+    private File newProject(String prefix) throws IOException { File d=new File(getFilesDir(),"projects/"+prefix+"_"+System.currentTimeMillis());if(!d.mkdirs())throw new IOException("ساخت پوشه پروژه ناموفق بود.");return d; }
+    private void openImported(File f,String name){ try{String rel=f.getCanonicalPath().substring(new File(getFilesDir(),"projects").getCanonicalPath().length()+1).replace(File.separatorChar,'/');openRelative(rel,name);}catch(Exception e){showError("بازکردن پروژه",e);} }
+    private void openRelative(String rel,String name){currentPath=rel;title.setText(name);remember(rel,name);String url="https://appassets.androidplatform.net/projects/"+encodePath(rel);web.loadUrl(url);status.setText("در حال اجرای پروژه • Chromium WebView");}
+    private String encodePath(String p){try{StringBuilder b=new StringBuilder();for(String part:p.split("/")){if(b.length()>0)b.append('/');b.append(java.net.URLEncoder.encode(part,"UTF-8").replace("+","%20"));}return b.toString();}catch(Exception e){return p;}}
 
-    private void showSettings() {
-        String[] choices = {"مدیریت فایل‌ها","بازنشانی صفحه","درباره برنامه"};
-        new AlertDialog.Builder(this).setTitle("تنظیمات")
-            .setItems(choices, (d, which) -> {
-                if (which == 0) manageFiles();
-                else if (which == 1) { if (!currentUri.isEmpty()) openUri(currentUri, title.getText().toString()); else web.loadData("<html dir='rtl'><body style='background:#0d0f14;color:white;font-family:sans-serif;padding:24px'><h2>HTML Viewer</h2><p>یک فایل HTML باز کنید.</p></body></html>", "text/html", "UTF-8"); }
-                else new AlertDialog.Builder(this).setTitle("HTML Viewer").setMessage("نسخه 1.0.0\nنمایشگر فایل‌های HTML با WebView اندروید").setPositiveButton("باشه",null).show();
-            }).setNegativeButton("بستن",null).show();
-    }
+    private void copyStream(InputStream in,OutputStream out)throws IOException{if(in==null)throw new IOException("فایل ورودی باز نشد.");try(InputStream a=in;OutputStream b=out){byte[] buf=new byte[8192];int n;while((n=a.read(buf))!=-1)b.write(buf,0,n);}}
+    private String safeName(String n){return n.replace("/","_").replace("\\","_").replace("..","_");}
+    private String relative(File root,File f){return root.toURI().relativize(f.toURI()).getPath();}
+    private String displayName(Uri u){String r=u.getLastPathSegment()==null?"HTML":u.getLastPathSegment();Cursor c=null;try{c=getContentResolver().query(u,null,null,null,null);if(c!=null&&c.moveToFirst()){int ix=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);if(ix>=0)r=c.getString(ix);}}catch(Exception ignored){}finally{if(c!=null)c.close();}return r;}
 
-    private void manageFiles() {
-        if (uris.isEmpty()) { new AlertDialog.Builder(this).setMessage("فایلی برای مدیریت وجود ندارد.").setPositiveButton("باشه",null).show(); return; }
-        String[] items = new String[names.size()];
-        for (int i=0;i<names.size();i++) items[i] = "حذف  •  " + names.get(i);
-        new AlertDialog.Builder(this).setTitle("حذف از فهرست")
-            .setItems(items, (d, which) -> new AlertDialog.Builder(this)
-                .setTitle("حذف فایل؟").setMessage("فقط از فهرست برنامه حذف می‌شود؛ فایل اصلی پاک نخواهد شد.")
-                .setNegativeButton("لغو",null).setPositiveButton("حذف", (dd,ww)->{
-                    String gone = uris.remove(which); names.remove(which); saveSaved();
-                    if (gone.equals(currentUri)) { currentUri=""; title.setText("HTML Viewer"); web.loadData("<html dir='rtl'><body style='background:#0d0f14;color:white;font-family:sans-serif;padding:24px'>یک فایل HTML باز کنید.</body></html>", "text/html", "UTF-8"); }
-                }).show())
-            .setNegativeButton("بستن",null).show();
-    }
-    private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + 0.5f); }
-    @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
-    }
+    private void handleIncoming(Intent intent){if(intent==null)return;Uri u=intent.getData();if(u==null&&Intent.ACTION_SEND.equals(intent.getAction())){Object x=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(x instanceof Uri)u=(Uri)x;}if(u!=null)importSingleHtml(u);}
+    private void remember(String p,String n){paths.remove(p);names.remove(n);paths.add(0,p);names.add(0,n);while(paths.size()>40){paths.remove(paths.size()-1);names.remove(names.size()-1);}saveSaved();}
+    private void loadSaved(){String raw=prefs.getString("items","");if(!raw.isEmpty())for(String line:raw.split("\\n")){int k=line.indexOf('|');if(k>0){paths.add(line.substring(0,k));names.add(line.substring(k+1));}}}
+    private void saveSaved(){StringBuilder b=new StringBuilder();for(int i=0;i<paths.size();i++)b.append(paths.get(i)).append('|').append(names.get(i).replace("\n"," ")).append('\n');prefs.edit().putString("items",b.toString()).apply();}
+    private void showWelcome(){String html="<html dir='rtl'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0d0f14;color:#eee;font-family:sans-serif;padding:28px'><h2>HTML Viewer 2</h2><p>برای اجرای کامل پروژه، پوشه اصلی یا فایل ZIP آن را وارد کن.</p><p>فایل HTML تنها نیز قابل بازشدن است؛ اما برای اجرای صحیح کتابخانه‌ها و فایل‌های جانبی، پوشه یا ZIP کامل پیشنهاد می‌شود.</p></body></html>";web.loadDataWithBaseURL(null,html,"text/html","UTF-8",null);}
+    private void showFiles(){if(paths.isEmpty()){new AlertDialog.Builder(this).setTitle("پروژه‌های اخیر").setMessage("هنوز پروژه‌ای وارد نشده است.").setPositiveButton("باشه",null).show();return;}new AlertDialog.Builder(this).setTitle("پروژه‌های اخیر").setItems(names.toArray(new String[0]),(d,w)->{File f=new File(getFilesDir(),"projects/"+paths.get(w));if(f.exists())openRelative(paths.get(w),names.get(w));else new AlertDialog.Builder(this).setMessage("فایل پروژه پیدا نشد؛ دوباره واردش کن.").setPositiveButton("باشه",null).show();}).setNegativeButton("بستن",null).show();}
+    private void showSettings(){String[] a={"گزارش خطاهای JavaScript","مدیریت فهرست اخیر","پاک‌کردن کش مرورگر","درباره برنامه"};new AlertDialog.Builder(this).setTitle("تنظیمات").setItems(a,(d,w)->{if(w==0)new AlertDialog.Builder(this).setTitle("گزارش آخرین خطا").setMessage(lastConsole).setPositiveButton("باشه",null).show();else if(w==1)manageRecent();else if(w==2){web.clearCache(true);web.clearHistory();new AlertDialog.Builder(this).setMessage("کش پاک شد.").setPositiveButton("باشه",null).show();}else new AlertDialog.Builder(this).setTitle("HTML Viewer 2").setMessage("نسخه 2.0.0\nموتور Chromium WebView با واردکردن پوشه و ZIP پروژه.").setPositiveButton("باشه",null).show();}).setNegativeButton("بستن",null).show();}
+    private void manageRecent(){if(paths.isEmpty())return;String[] a=new String[names.size()];for(int i=0;i<a.length;i++)a[i]="حذف از فهرست • "+names.get(i);new AlertDialog.Builder(this).setTitle("مدیریت فهرست").setItems(a,(d,w)->{paths.remove(w);names.remove(w);saveSaved();}).setNegativeButton("بستن",null).show();}
+    private void showError(String titleText,Exception e){new AlertDialog.Builder(this).setTitle(titleText).setMessage(e.getMessage()==null?e.toString():e.getMessage()).setPositiveButton("باشه",null).show();}
+    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
+    @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
 }
