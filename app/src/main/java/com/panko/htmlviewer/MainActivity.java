@@ -21,6 +21,7 @@ import androidx.webkit.WebViewAssetLoader;
 import java.io.*;
 import java.util.*;
 import java.util.zip.*;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final int PICK_HTML = 41, PICK_ZIP = 42, PICK_FOLDER = 43;
@@ -149,11 +150,21 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new DownloadBridge(), "HTMLViewerDownload");
         web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             try {
-                if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
-                    Toast.makeText(this, "این نوع لینک دانلود پشتیبانی نمی‌شود.", Toast.LENGTH_LONG).show();
+                if (url == null) throw new IOException("آدرس دانلود خالی است.");
+                String fileName = safeName(URLUtil.guessFileName(url, contentDisposition, mimeType));
+                if (url.startsWith("data:")) {
+                    new DownloadBridge().saveDataUrl(url, fileName);
                     return;
                 }
-                String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                if (url.startsWith("blob:")) {
+                    captureBlobDownload(url, fileName);
+                    return;
+                }
+                if (!(url.startsWith("https://") || url.startsWith("http://"))) {
+                    String scheme = Uri.parse(url).getScheme();
+                    Toast.makeText(this, "نوع لینک پشتیبانی نمی‌شود: " + scheme, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
                 request.setTitle(fileName);
                 request.setDescription("دانلود توسط HTML Viewer");
@@ -162,7 +173,7 @@ public class MainActivity extends Activity {
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 request.setAllowedOverMetered(true);
                 request.setAllowedOverRoaming(false);
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "HTML Viewer/" + safeName(fileName));
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "HTML Viewer/" + fileName);
                 DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
                 if (manager == null) throw new IOException("مدیر دانلود اندروید در دسترس نیست.");
                 manager.enqueue(request);
@@ -335,6 +346,22 @@ public class MainActivity extends Activity {
     }
     private void showSettings(){String[] a={"گزارش خطاهای JavaScript","مدیریت فهرست اخیر","پاک‌کردن کش مرورگر","درباره برنامه"};new AlertDialog.Builder(this).setTitle("تنظیمات").setItems(a,(d,w)->{if(w==0)new AlertDialog.Builder(this).setTitle("گزارش آخرین خطا").setMessage(lastConsole).setPositiveButton("باشه",null).show();else if(w==1)manageRecent();else if(w==2){web.clearCache(true);web.clearHistory();new AlertDialog.Builder(this).setMessage("کش پاک شد.").setPositiveButton("باشه",null).show();}else new AlertDialog.Builder(this).setTitle("HTML Viewer 2").setMessage("نسخه 2.0.0\nموتور Chromium WebView با واردکردن پوشه و ZIP پروژه.").setPositiveButton("باشه",null).show();}).setNegativeButton("بستن",null).show();}
     private void manageRecent(){if(paths.isEmpty())return;String[] a=new String[names.size()];for(int i=0;i<a.length;i++)a[i]="حذف از فهرست • "+names.get(i);new AlertDialog.Builder(this).setTitle("مدیریت فهرست").setItems(a,(d,w)->{paths.remove(w);names.remove(w);saveSaved();}).setNegativeButton("بستن",null).show();}
+    private void captureBlobDownload(String blobUrl, String fileName) {
+        try {
+            String quotedUrl = JSONObject.quote(blobUrl);
+            String quotedName = JSONObject.quote(fileName);
+            String js = "(function(){fetch(" + quotedUrl + ").then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})" +
+                ".then(function(blob){if(blob.size>40*1024*1024)throw new Error('فایل بزرگ‌تر از ۴۰ مگابایت است');" +
+                "var reader=new FileReader();reader.onload=function(){HTMLViewerDownload.saveDataUrl(String(reader.result)," + quotedName + ");};" +
+                "reader.onerror=function(){console.error('خواندن فایل دانلود ناموفق بود');};reader.readAsDataURL(blob);})" +
+                ".catch(function(err){console.error('Blob download failed',err);alert('دانلود فایل ناموفق بود: '+err.message);});})();";
+            web.evaluateJavascript(js, null);
+            Toast.makeText(this, "در حال آماده‌سازی فایل برای ذخیره…", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            showError("آماده‌سازی دانلود", e);
+        }
+    }
+
     private class DownloadBridge {
         @JavascriptInterface public void saveDataUrl(String dataUrl, String fileName) {
             runOnUiThread(() -> {
