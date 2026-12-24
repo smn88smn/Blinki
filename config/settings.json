@@ -1,0 +1,30 @@
+{
+  "name": "EVOLVE",
+  "version": "0.5.0",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "max_request_bytes": 1048576,
+  "memory_search_limit": 20,
+  "learning_mode": "hybrid",
+  "autonomy": "supervised",
+  "architecture": "modular_neural",
+  "model": {
+    "enabled": false,
+    "provider": "llama_cpp",
+    "base_url": "http://127.0.0.1:8080",
+    "model": "local-model",
+    "api_key": "",
+    "timeout": 90
+  },
+  "neural": {
+    "architecture": "evolve_decoder_v1",
+    "target_parameters": 100000000,
+    "layers": 12,
+    "hidden_size": 768,
+    "attention_heads": 12,
+    "ffn_size": 3072,
+    "vocab_size": 16384,
+    "max_sequence_length": 1024,
+    "tie_embeddings": true
+  }
+}
